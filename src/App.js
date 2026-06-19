@@ -1,4 +1,4 @@
-}import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
 // Replace these two values with your own project's values from:
