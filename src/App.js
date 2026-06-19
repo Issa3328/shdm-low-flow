@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+}import { useState, useEffect, useRef } from "react";
 
 // ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
 // Replace these two values with your own project's values from:
@@ -136,7 +136,7 @@ const CSS = `
   .topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 50; }
   .topbar-title { font-size: 13px; font-weight: 600; color: var(--text2); }
   .topbar-badge { font-size: 11px; font-weight: 700; color: var(--blue); background: var(--blue-bg); padding: 2px 9px; border-radius: 20px; }
-  .wrap { max-width: 560px; margin: 0 auto; padding: 0 16px 90px; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 0 16px 24px; }
   .home-hero { text-align: center; padding: 40px 0 28px; }
   .home-icon { width: 68px; height: 68px; border-radius: 50%; background: var(--blue-bg); display: flex; align-items: center; justify-content: center; font-size: 28px; margin: 0 auto 16px; }
   .home-title { font-size: 26px; font-weight: 700; margin-bottom: 4px; }
@@ -518,13 +518,14 @@ export default function App() {
     try { localStorage.setItem(S_STATE, JSON.stringify(updated)); } catch(_) {}
   }
 
+  // Debug/log panel only visible when explicitly requested via ?debug=1
+  // Hidden from study participants by default.
+  const showDebug = typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("debug") === "1";
+
   return (
     <>
       <style>{CSS}</style>
-      <div className="topbar">
-        <span className="topbar-title">SHDM Usability Study</span>
-        <span className="topbar-badge">Low Flow</span>
-      </div>
       <div className="wrap">
         {screen === "home"    && <HomeScreen    logger={logger} onPrivacy={() => setScreen("privacy")} />}
         {screen === "privacy" && <PrivacyScreen privacy={privacy} onSave={savePrivacy} logger={logger} onBack={() => setScreen("home")} onDone={() => setScreen("offers")} />}
@@ -532,7 +533,7 @@ export default function App() {
         {screen === "order"   && <OrderScreen   offer={offer} logger={logger} onPlace={() => setScreen("confirm")} onBack={() => setScreen("offers")} />}
         {screen === "confirm" && <ConfirmScreen logger={logger} onHome={() => setScreen("home")} />}
       </div>
-      <LogPanel log={log} sessionId={sessionId} />
+      {showDebug && <LogPanel log={log} sessionId={sessionId} />}
     </>
   );
 }
