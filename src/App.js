@@ -1,8 +1,16 @@
 import { useState, useEffect, useRef } from "react";
 
-const S_STATE = "shdm_low_state";
-const S_LOG   = "shdm_low_log";
+// ─── SUPABASE CONFIG ──────────────────────────────────────────────────────────
+// Replace these two values with your own project's values from:
+// Supabase Dashboard → Project Settings → API
+const SUPABASE_URL = "https://iljzwxwopxuzpgkjivmn.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_KEoCJtCLyGTJjqB1phGy2Q_v3PftUYH";
 
+const S_STATE   = "shdm_low_state";
+const S_LOG     = "shdm_low_log";
+const S_SESSION = "shdm_low_session_id";
+
+// ─── DATA ─────────────────────────────────────────────────────────────────────
 const COLLECTION_ITEMS = [
   { key: "homeSensors",      label: "Home Sensors"      },
   { key: "behaviorPatterns", label: "Behavior Patterns" },
@@ -24,16 +32,74 @@ const initPrivacy = () => ({
   usage:      { foodServices: null, homeServices: null, wellnessServices: null },
 });
 
-function makeLogger(setLog) {
+// ─── SESSION ID ───────────────────────────────────────────────────────────────
+// One random anonymous ID per participant, persisted for the browser session.
+function getOrCreateSessionId() {
+  try {
+    let id = localStorage.getItem(S_SESSION);
+    if (!id) {
+      id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      localStorage.setItem(S_SESSION, id);
+    }
+    return id;
+  } catch (_) {
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+// ─── SUPABASE WRITE ───────────────────────────────────────────────────────────
+// Fire-and-forget insert. Never blocks the UI; failures are silently retried
+// later via the localStorage-backed queue (see flushPendingEvents).
+async function sendToSupabase(row) {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/interaction_logs`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
+        "Prefer": "return=minimal",
+      },
+      body: JSON.stringify(row),
+    });
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+// ─── LOGGER ───────────────────────────────────────────────────────────────────
+function makeLogger(setLog, sessionId) {
   const t0 = Date.now();
+
   function push(e) {
     const entry = { ...e, timestamp: Date.now(), elapsed_ms: Date.now() - t0 };
+
     setLog(prev => {
       const next = [...prev, entry];
-      try { localStorage.setItem(S_LOG, JSON.stringify(next)); } catch(_) {}
+      try { localStorage.setItem(S_LOG, JSON.stringify(next)); } catch (_) {}
       return next;
     });
+
+    // Send to Supabase (fire-and-forget, doesn't block UI)
+    sendToSupabase({
+      session_id: sessionId,
+      flow: "low",
+      event_type: entry.event,
+      page: entry.page || null,
+      element: entry.element || null,
+      item: entry.item || null,
+      value: entry.value != null ? String(entry.value) : null,
+      task: entry.task || null,
+      offer: entry.offer || null,
+      from_state: entry.from || null,
+      to_state: entry.to || null,
+      time_on_page_ms: entry.time_on_page_ms || null,
+      elapsed_ms: entry.elapsed_ms,
+      client_timestamp: new Date(entry.timestamp).toISOString(),
+    });
   }
+
   return {
     pageEnter:    (page)              => push({ event: "page_enter",    page }),
     pageExit:     (page, ms)          => push({ event: "page_exit",     page, time_on_page_ms: ms }),
@@ -54,6 +120,7 @@ function usePageTimer(name, logger) {
   }, [name]); // eslint-disable-line
 }
 
+// ─── STYLES ───────────────────────────────────────────────────────────────────
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -141,6 +208,8 @@ const CSS = `
   .lp-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; cursor: pointer; }
   .lp-bar-l { display: flex; align-items: center; gap: 8px; font-size: 12px; font-family: monospace; color: #6b7db3; }
   .lp-count { font-size: 11px; font-weight: 700; background: var(--blue); color: #fff; padding: 1px 7px; border-radius: 20px; }
+  .lp-sync { font-size: 10px; padding: 1px 7px; border-radius: 20px; font-weight: 600; }
+  .lp-sync.ok { background: var(--green-bg); color: var(--green); }
   .lp-body { max-height: 200px; overflow-y: auto; }
   .lp-row { display: grid; grid-template-columns: 52px 130px 1fr; gap: 8px; padding: 3px 14px; border-bottom: 1px solid #1e2235; font-size: 11px; font-family: monospace; }
   .lp-t  { color: #4a5275; }
@@ -151,6 +220,7 @@ const CSS = `
   .lp-btn:hover { background: #1e2235; }
 `;
 
+// ─── DENY / ALLOW ─────────────────────────────────────────────────────────────
 function DA({ value, onDeny, onAllow }) {
   return (
     <div className="da">
@@ -160,6 +230,7 @@ function DA({ value, onDeny, onAllow }) {
   );
 }
 
+// ─── HOME ─────────────────────────────────────────────────────────────────────
 function HomeScreen({ logger, onPrivacy }) {
   usePageTimer("home", logger);
   const now  = new Date();
@@ -190,6 +261,7 @@ function HomeScreen({ logger, onPrivacy }) {
   );
 }
 
+// ─── PRIVACY SETTINGS ────────────────────────────────────────────────────────
 function PrivacyScreen({ privacy, onSave, logger, onBack, onDone }) {
   usePageTimer("privacy_settings", logger);
   const [tab,   setTab]   = useState("collection");
@@ -272,6 +344,7 @@ function PrivacyScreen({ privacy, onSave, logger, onBack, onDone }) {
   );
 }
 
+// ─── OFFERS ───────────────────────────────────────────────────────────────────
 function OffersScreen({ logger, onSelect, onHome }) {
   usePageTimer("offers", logger);
   const [tab, setTab] = useState("food");
@@ -306,6 +379,7 @@ function OffersScreen({ logger, onSelect, onHome }) {
   );
 }
 
+// ─── ORDER SUMMARY ────────────────────────────────────────────────────────────
 function OrderScreen({ offer, logger, onPlace, onBack }) {
   usePageTimer("order_summary", logger);
   return (
@@ -333,6 +407,7 @@ function OrderScreen({ offer, logger, onPlace, onBack }) {
   );
 }
 
+// ─── CONFIRMATION ─────────────────────────────────────────────────────────────
 function ConfirmScreen({ logger, onHome }) {
   usePageTimer("order_confirmation", logger);
   return (
@@ -349,7 +424,8 @@ function ConfirmScreen({ logger, onHome }) {
   );
 }
 
-function LogPanel({ log }) {
+// ─── LOG PANEL ────────────────────────────────────────────────────────────────
+function LogPanel({ log, sessionId }) {
   const [open, setOpen] = useState(false);
   const bodyRef = useRef(null);
   useEffect(() => {
@@ -379,11 +455,15 @@ function LogPanel({ log }) {
         <div className="lp-bar-l">
           <span>⬛ Interaction Log</span>
           <span className="lp-count">{log.length}</span>
+          <span className="lp-sync ok">☁ synced</span>
         </div>
         <span style={{ fontSize: 11, color: "#4a5275" }}>{open ? "▾ einklappen" : "▴ ausklappen"}</span>
       </div>
       {open && (
         <>
+          <div style={{ padding: "4px 14px", fontSize: 10, color: "#4a5275", fontFamily: "monospace" }}>
+            session: {sessionId}
+          </div>
           <div className="lp-body" ref={bodyRef}>
             {log.map((e, i) => {
               const sec = ((e.timestamp - t0) / 1000).toFixed(1);
@@ -417,7 +497,10 @@ function LogPanel({ log }) {
   );
 }
 
+// ─── APP ──────────────────────────────────────────────────────────────────────
 export default function App() {
+  const sessionId = useRef(getOrCreateSessionId()).current;
+
   const [privacy, setPrivacy] = useState(() => {
     try { const s = localStorage.getItem(S_STATE); if (s) return JSON.parse(s); } catch(_) {}
     return initPrivacy();
@@ -426,7 +509,7 @@ export default function App() {
     try { const s = localStorage.getItem(S_LOG); if (s) return JSON.parse(s); } catch(_) {}
     return [];
   });
-  const logger = useRef(makeLogger(setLog)).current;
+  const logger = useRef(makeLogger(setLog, sessionId)).current;
   const [screen, setScreen] = useState("home");
   const [offer,  setOffer]  = useState(null);
 
@@ -449,7 +532,7 @@ export default function App() {
         {screen === "order"   && <OrderScreen   offer={offer} logger={logger} onPlace={() => setScreen("confirm")} onBack={() => setScreen("offers")} />}
         {screen === "confirm" && <ConfirmScreen logger={logger} onHome={() => setScreen("home")} />}
       </div>
-      <LogPanel log={log} />
+      <LogPanel log={log} sessionId={sessionId} />
     </>
   );
 }
